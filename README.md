@@ -36,7 +36,7 @@ https://raw.githubusercontent.com/JasonChou0v0/metrix-bar-dashboards/main/index.
 
 使用 Metrix.Bar 0.2.0 或更新版本。在 macOS 14 或更新版本中，右键点击桌面，选择「编辑小组件」，找到 Metrix.Bar 并选择要显示的看板。三个看板均提供小、中两种尺寸。
 
-- **日历**显示今天的日期，或高亮今天的当前月月历。
+- **日历**显示今天的日期，或高亮今天的当前月月历。月历中的「休」表示放假，「班」表示调休上班。离线数据来自国务院办公厅的 [2026 年](https://www.beijing.gov.cn/cs/gncs/zcwj/202603/t20260327_4568275.html) 和 [2027 年](https://chinajob.mohrss.gov.cn/h5/c/2026-11-09/635850.shtml) 放假安排，其他年份只显示日期。
 - **本机端口**显示 TCP 监听数量和最近采集时间，需要运行下方的采集脚本。
 - **行情看板**显示首选标的，或最多三只自选标的的报价及最近收取时间。
 

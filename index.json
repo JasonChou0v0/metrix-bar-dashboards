@@ -8,7 +8,7 @@
       "id": "calendar",
       "name": "日历",
       "protocol_version": "0",
-      "version": "1.2.0",
+      "version": "1.3.1",
       "category": "productivity",
       "placements": [
         "menubar"
@@ -17,7 +17,7 @@
       "window_style": "standard",
       "description": "在菜单栏查看今天的日期，打开月历浏览或选择日期。",
       "file": "dashboards/calendar.bar",
-      "sha256": "ee5de13c80f0e0a26f6f72ecb7434b4196af17e5c5923dacdc8a1576af10eb1d",
+      "sha256": "b469c6ecb10c46c3d5c68e562003a6350a100f3d731361bec7dacc391b38d1cf",
       "widget": true
     },
     {
