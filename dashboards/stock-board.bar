@@ -1,4 +1,4 @@
-<bar protocol-version="0" id="stock-board" version="1.2.0" widget="true" title="行情看板 (多市场)" icon="chart.bar.xaxis" refresh="15s" description="美股 / 港股 / A股 自选行情，批量刷新，点击查看分时和日 K">
+<bar protocol-version="0" id="stock-board" version="1.3.0" widget="true" title="行情看板 (多市场)" icon="chart.bar.xaxis" refresh="15s" description="美股 / 港股 / A股 自选行情，批量刷新，点击查看分时和日 K">
   <permissions>
     <network origin="https://push2.eastmoney.com" />
     <network origin="https://push2his.eastmoney.com" />
@@ -7,6 +7,7 @@
   <inputs>
     <input name="symbols" type="string" label="标的列表" default="105.AAPL,HK.00005,SH.601398" help="逗号分隔。支持 US.AAPL / HK.00005 / SH.601398 / SZ.000001 / BJ.920819 / IDX.HSI，也可直接写 105.AAPL 或裸代码" />
     <input name="alertPct" type="string" label="提醒阈值(%)" default="3" help="涨跌幅绝对值达到阈值时显示标记，填 0 关闭。" />
+    <input name="notify" type="bool" label="异动通知" default="false" help="从阈值内涨跌至阈值外时通知，首次报价只记录状态。" />
   </inputs>
 
   <docs><![CDATA[
@@ -243,16 +244,42 @@
     return receivedAt;
   }
 
+  function threshold(inputs) {
+    const value = Number(inputs.alertPct ?? "3");
+    return Number.isFinite(value) ? Math.abs(value) : 3;
+  }
+
+  function checkAlerts(inputs) {
+    const limit = inputs.notify ? threshold(inputs) : 0;
+    const hits = [];
+    for (const item of items) {
+      const { rate, stale } = widgetQuote(item);
+      if (stale || !Number.isFinite(rate)) continue;
+      const side = overThreshold(rate, limit) ? Math.sign(rate) : 0;
+      if (side && item.limit === limit && item.side !== side) hits.push(`${item.token} ${percent(rate)}`);
+      item.limit = limit;
+      item.side = side;
+    }
+    if (hits.length) {
+      try { $metrix.notify(`自选异动 · ${limit}%`, hits.join("，")); } catch {}
+    }
+  }
+
   async function refresh(env) {
     sync(env);
     const current = items;
     if (!current.length) return;
-    if (current.length === 1) return loadDetail(current[0], env.reason === "manual");
+    if (current.length === 1) {
+      await loadDetail(current[0], env.reason === "manual");
+      if (items === current) checkAlerts(env.inputs);
+      return;
+    }
     if (pendingQuotes?.items === current) return pendingQuotes.task;
     const task = loadQuotes(current).then(time => {
       if (items !== current) return;
       lastQuote = time;
       err = null;
+      checkAlerts(env.inputs);
     }).catch(e => {
       if (items !== current) return;
       err = failure(e);
@@ -336,7 +363,7 @@
     // 原生分类轴会逐个绘制交易日。用独立的稀疏刻度保留日期和悬停详情。
     return { type: "Column", key, props: { gap: 3, fillWidth: true }, children: [
       { type: "Text", props: { text: title, fontSize: 11, fontWeight: 650 } },
-      { type: "Chart", props: { ...props, fillWidth: true, axes: { x: false, y: true } } },
+      { type: "Chart", props: { ...props, hover: true, fillWidth: true, axes: { x: false, y: true } } },
       { type: "Row", key: key + "-labels", props: { padding: [0, 5, 0, 22], justify: "spaceBetween" },
         children: labels.map(text => ({ type: "Text", props: { text, textColor: "textMuted", fontSize: 10, singleLine: true, tw: "tabular-nums" } })) },
     ] };
@@ -347,8 +374,7 @@
 
     render(env) {
       sync(env);
-      const value = Number(env.inputs.alertPct ?? "3");
-      const alertPct = Number.isFinite(value) ? Math.abs(value) : 3;
+      const alertPct = threshold(env.inputs);
       const reload = () => refresh({ ...env, reason: "manual" });
       const widget = stockWidget();
       if (!items.length) {
