@@ -1,4 +1,4 @@
-<bar protocol-version="0" id="calendar" title="日历" version="1.2.0" widget="true"
+<bar protocol-version="0" id="calendar" title="日历" version="1.3.0" widget="true"
      category="productivity" description="在菜单栏查看今天的日期，打开月历浏览或选择日期。"
      placements="menubar" refresh="1m">
   <script><![CDATA[
@@ -12,6 +12,35 @@
     const twoDigits = value => String(value).padStart(2, "0");
     const monthLabel = date => `${date.getFullYear()}年${date.getMonth() + 1}月`;
     const leadingDays = month => (month.getDay() + 6) % 7;
+
+    // 国务院办公厅公布的放假调休安排。未公布的年份不按周末推算。
+    // 每项为 [节日, 起始月日, 结束月日]，同一假期不跨月。
+    const schedules = {
+      2026: {
+        work: [104, 214, 228, 509, 920, 1010],
+        holidays: [["元旦", 101, 103], ["春节", 215, 223], ["清明节", 404, 406],
+          ["劳动节", 501, 505], ["端午节", 619, 621], ["中秋节", 925, 927], ["国庆节", 1001, 1007]],
+      },
+      2027: {
+        work: [131, 214, 508, 926, 1009],
+        holidays: [["元旦", 101, 103], ["春节", 205, 213], ["清明节", 403, 405],
+          ["劳动节", 501, 505], ["端午节", 609, 609], ["中秋节", 915, 915], ["国庆节", 1001, 1007]],
+      },
+    };
+
+    function dayInfo(date) {
+      const schedule = schedules[date.getFullYear()];
+      if (!schedule) return "";
+      const code = (date.getMonth() + 1) * 100 + date.getDate();
+      if (schedule.work.includes(code)) return "调休上班";
+      return schedule.holidays.find(([, start, end]) => code >= start && code <= end)?.[0] ?? "";
+    }
+
+    function dayLabel(date) {
+      const info = dayInfo(date);
+      const mark = !info ? "" : info === "调休上班" ? "班" : "休";
+      return `${date.getDate()}${mark}`;
+    }
 
     function dateKey(date) {
       return `${date.getFullYear()}-${twoDigits(date.getMonth() + 1)}-${twoDigits(date.getDate())}`;
@@ -58,7 +87,7 @@
           width: 52, fontSize: 37, fontWeight: 650, fontFeatures: "tnum",
         }),
         node("Column", { grow: 1, gap: 3 }, [
-          label(`${isToday ? "今日" : "所选日期"} · ${weekdays[date.getDay()]}`,
+          label(`${dayInfo(date) || (isToday ? "今日" : "所选日期")} · ${weekdays[date.getDay()]}`,
             { fontSize: 11, fontWeight: 500 }, "selected-weekday"),
           label(`${monthLabel(date)}${date.getDate()}日`, {
             fontSize: 12, fontWeight: 600, singleLine: true,
@@ -95,7 +124,7 @@
           const isSelected = key === selectedKey;
           const isToday = key === todayKey;
           const inMonth = date.getMonth() === month.getMonth();
-          const title = `${monthLabel(date)}${date.getDate()}日 ${weekdays[date.getDay()]}${isToday ? "（今天）" : ""}`;
+          const title = `${monthLabel(date)}${date.getDate()}日 ${weekdays[date.getDay()]}${isToday ? "（今天）" : ""} ${dayInfo(date)}`.trim();
           const style = { ...cell, height: 33 };
           let color = inMonth ? "text" : "textMuted";
           if (isSelected) {
@@ -107,8 +136,8 @@
             color = "accent";
             Object.assign(style, { borderWidth: 1, borderColor: "accent" });
           }
-          return button(`day-${key}`, String(date.getDate()), title, () => selectDate(date), style,
-            { textColor: color, fontFeatures: "tnum", fontWeight: isSelected || isToday ? 700 : 500 });
+          return button(`day-${key}`, dayLabel(date), title, () => selectDate(date), style,
+            { textColor: color, fontSize: dayInfo(date) ? 11 : 13, fontFeatures: "tnum", fontWeight: isSelected || isToday ? 700 : 500 });
         })));
       return node("Column", { gap: 4 }, [heading, ...weeks]);
     }
@@ -124,13 +153,13 @@
       const grid = [
         ...weekHeadings.map(day => cell(day, false, true)),
         ...Array.from({ length: leadingDays(month) }, () => cell(" ")),
-        ...Array.from({ length: days }, (_, i) => cell(String(i + 1), i + 1 === today.getDate())),
+        ...Array.from({ length: days }, (_, i) => cell(dayLabel(new Date(today.getFullYear(), today.getMonth(), i + 1, 12)), i + 1 === today.getDate())),
       ];
       return {
         small: node("Column", { gap: 3 }, [
           label(monthLabel(today), { fontSize: 12, color: "secondary" }),
           label(String(today.getDate()), { fontSize: 42, bold: true, color: "accent" }),
-          label(weekdays[today.getDay()], { fontSize: 14, bold: true }),
+          label([weekdays[today.getDay()], dayInfo(today)].filter(Boolean).join(" · "), { fontSize: 13, bold: true }),
         ]),
         medium: node("Column", { gap: 4 }, [
           label(monthLabel(today), { fontSize: 14, bold: true }),
