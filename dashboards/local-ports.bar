@@ -1,11 +1,11 @@
-<bar protocol-version="0" id="local-ports" title="本机端口" version="1.2.0" widget="true"
-     category="developer-tools" description="搜索 macOS 上的 TCP 监听和 UDP 绑定，查看进程、PID 及监听范围。"
+<bar protocol-version="0" id="local-ports" title="本机端口" version="1.3.0" widget="true"
+     category="developer-tools" description="查看本机 TCP 监听、进程和监听范围，可选用 macOS 快照查看 UDP 绑定。"
      placements="menubar" refresh="15s">
   <permissions>
     <file path="~/.local/state/metrix-bar/local-ports/snapshot.tsv" />
   </permissions>
-  <docs>仅支持 macOS。先在仓库目录运行 sh support/local-ports/collect-local-ports.sh --watch，再打开看板。</docs>
-  <script><![CDATA[
+  <docs>支持 network.listeners 的版本可直接查看 TCP。macOS 用户如需 UDP 或使用旧版宿主，可运行 sh support/local-ports/collect-local-ports.sh --watch。</docs>
+  <script apis="metrics clipboard"><![CDATA[
     const snapshotPath = "~/.local/state/metrix-bar/local-ports/snapshot.tsv";
     const scopes = {
       all: { label: "全部", color: "text" },
@@ -38,10 +38,13 @@
       const time = Number(stamp) * 1000;
       if (!Number.isFinite(time) || time <= 0) throw new Error("无效的快照时间");
 
+      return { time, rows: groupPorts(lines.map(line => line.split("\t"))) };
+    }
+
+    function groupPorts(entries) {
       // TCP、UDP 独立计数。同一进程同一端口的 IPv4 与 IPv6 地址并入同一行。
       const ports = new Map();
-      for (const line of lines) {
-        const [transport, portText, address, owner, pid] = line.split("\t");
+      for (const [transport, portText, address, owner, pid] of entries) {
         const port = Number(portText);
         if (!/^(tcp|udp)[46]+$/.test(transport) || !Number.isInteger(port) || port < 1 || port > 65535 || !address || !owner) continue;
         const protocol = transport.slice(0, 3).toUpperCase();
@@ -60,14 +63,45 @@
         const range = listeningScope(addresses);
         return { ...row, range, addressText: addresses.join(" · ") };
       }).sort((left, right) => left.port - right.port || left.owner.localeCompare(right.owner));
-      return { time, rows };
+      return rows;
+    }
+
+    async function readPorts() {
+      let listeners;
+      try {
+        listeners = await $metrix.system("network.listeners");
+      } catch {
+        return parseSnapshot(await $metrix.readFile(snapshotPath));
+      }
+      const time = Date.now();
+      // 一次获取进程名，避免按端口发起大量查询。权限不足时仍展示端口和 PID。
+      const processes = new Map();
+      if (listeners.some(item => item.pid)) {
+        try {
+          const result = await $metrix.system("metrics.process.snapshot");
+          for (const item of result.processes) processes.set(item.pid, item);
+        } catch {}
+      }
+      const rows = groupPorts(listeners.map(({ port, address, pid, createTime }) => {
+        const process = processes.get(pid);
+        const same = process && (!createTime || process.createTime === createTime);
+        const owner = (same && process.name) || (pid ? `PID ${pid}` : "未知进程");
+        return [address.includes(":") ? "tcp6" : "tcp4", port, address, owner, pid ? String(pid) : ""];
+      }));
+      // TCP 和 UDP 分开标记采集时间，避免旧快照看起来刚刚更新。
+      let udpTime = 0;
+      try {
+        const udp = parseSnapshot(await $metrix.readFile(snapshotPath));
+        rows.push(...udp.rows.filter(row => row.protocol === "UDP"));
+        udpTime = udp.time;
+      } catch {}
+      return { time, rows, udpTime };
     }
 
     function loadSnapshot() {
       if (pendingRead) return pendingRead;
-      pendingRead = $metrix.readFile(snapshotPath).then(source => {
-        const next = parseSnapshot(source);
-        if (!snapshot || readFailed) $metrix.log("本机端口：已读取本机快照", next.rows.length);
+      pendingRead = readPorts().then(next => {
+        if (!snapshot || readFailed) $metrix.log("本机端口：已读取端口列表", next.rows.length);
         const activeProcesses = new Set(next.rows.map(processKey));
         for (const key of expanded) {
           if (!activeProcesses.has(key)) expanded.delete(key);
@@ -150,7 +184,13 @@
     function portDetail(row) {
       return node("Row", {
         alignItems: "center", padding: [0, 7], gap: 9, minHeight: 28, radius: 6,
-        hover: { background: "surfaceHover" }, tooltip: row.addressText,
+        hover: { background: "surfaceHover" }, tooltip: "点击复制端口号",
+        onClick: async () => {
+          try {
+            await navigator.clipboard.writeText(String(row.port));
+            $metrix.toast("已复制端口号");
+          } catch { $metrix.toast("无法复制端口号"); }
+        },
       }, [
         text(String(row.port), { width: 58, fontSize: 12, fontWeight: 700, fontFeatures: "tnum" }),
         text(row.addressText, { grow: 1, shrink: 1, minWidth: 0, fontSize: 11, textColor: "textMuted", wrap: true },
@@ -193,7 +233,8 @@
 
     function renderList(rows) {
       if (!rows.length) {
-        const message = !snapshot ? "等待本机端口快照" : "没有符合条件的端口";
+        const message = !snapshot ? "等待本机端口数据" :
+          protocol === "UDP" && snapshot.udpTime === 0 ? "查看 UDP 绑定需运行 macOS 采集脚本" : "没有符合条件的端口";
         return node("Column", { grow: 1, alignItems: "center", justify: "center" }, [
           text(message, { fontSize: 13, textColor: "textMuted" }, "empty-state"),
         ]);
@@ -240,8 +281,12 @@
         const filtered = protocolRows.filter(row => (scope === "all" || row.range === scope) &&
           [row.port, row.owner, row.pid ?? "", row.addressText].some(value => String(value).toLowerCase().includes(needle)));
         const stale = snapshot && Date.now() - snapshot.time > 60000;
+        const udpTime = protocol === "UDP" ? snapshot?.udpTime : undefined;
         const error = readFailed ? "无法读取采集快照" : stale ? "端口快照已超过 1 分钟未更新" : "";
         const updated = snapshot ? `采集于 ${new Date(snapshot.time).toTimeString().slice(0, 8)}` : "等待采集";
+        const panelStatus = udpTime === undefined ? error || updated :
+          !udpTime ? "未配置 UDP 采集" : Date.now() - udpTime > 60000 ? "UDP 快照已过期" :
+          `采集于 ${new Date(udpTime).toTimeString().slice(0, 8)}`;
         const tcpRows = rows.filter(row => row.protocol === "TCP");
         const widgetStatus = snapshot && error ? `${stale ? "快照过期" : "读取失败"} · ${updated}` : error || updated;
 
@@ -250,7 +295,7 @@
           widget: portsWidget(tcpRows, widgetStatus),
           panel: node("Column", { preferredWidth: 515, preferredHeight: 565, padding: 14, gap: 9, fill: true }, [
             summary(snapshot ? String(uniquePorts(protocolRows)) : "—",
-              snapshot ? String(new Set(protocolRows.map(processKey)).size) : "—", error || updated),
+              snapshot ? String(new Set(protocolRows.map(processKey)).size) : "—", panelStatus),
             ...filters(protocolRows),
             node("Row", { alignItems: "center", padding: [3, 10, 0], gap: 9 }, [
               text("PID", { width: columnWidth.pid, fontSize: 11, fontWeight: 600, textColor: "textMuted" }),
