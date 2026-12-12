@@ -1,4 +1,4 @@
-<bar protocol-version="0" id="stock-board" version="1.2.0" widget="true" title="行情看板 (多市场)" icon="chart.bar.xaxis" refresh="15s" description="美股 / 港股 / A股 自选行情，批量刷新，点击查看分时和日 K">
+<bar protocol-version="0" id="stock-board" version="1.3.1" widget="true" title="行情看板 (多市场)" icon="chart.bar.xaxis" refresh="15s" description="美股 / 港股 / A股 自选行情，批量刷新，点击查看分时和日 K">
   <permissions>
     <network origin="https://push2.eastmoney.com" />
     <network origin="https://push2his.eastmoney.com" />
@@ -332,13 +332,47 @@
     };
   }
 
-  function chartSection(key, title, labels, props) {
-    // 原生分类轴会逐个绘制交易日。用独立的稀疏刻度保留日期和悬停详情。
-    return { type: "Column", key, props: { gap: 3, fillWidth: true }, children: [
-      { type: "Text", props: { text: title, fontSize: 11, fontWeight: 650 } },
-      { type: "Chart", props: { ...props, fillWidth: true, axes: { x: false, y: true } } },
-      { type: "Row", key: key + "-labels", props: { padding: [0, 5, 0, 22], justify: "spaceBetween" },
-        children: labels.map(text => ({ type: "Text", props: { text, textColor: "textMuted", fontSize: 10, singleLine: true, tw: "tabular-nums" } })) },
+  const panelWidth = 432;
+  const detailPadding = 14;
+  const changeColor = rate => rate > 0 ? "danger" : rate < 0 ? "success" : "textMuted";
+  const numeric = { fontFeatures: "tnum", singleLine: true };
+
+  function chartSection(key, title, labels, plot) {
+    return { type: "Column", key, props: { gap: 6, fillWidth: true }, children: [
+      { type: "Text", props: { text: title, fontSize: 12, fontWeight: 650 } },
+      plot,
+      { type: "Row", key: key + "-labels", props: { padding: [0, 5, 0, 32], justify: "spaceBetween" },
+        children: labels.map(text => ({ type: "Text", props: { text, textColor: "textMuted", fontSize: 10, ...numeric } })) },
+    ] };
+  }
+
+  // 原生蜡烛图在首次布局时可能按面板原点裁切。直接在图内坐标绘制影线与实体。
+  function dailyPlot(bars, width, dec) {
+    const high = Math.max(...bars.map(b => b.h));
+    const low = Math.min(...bars.map(b => b.l));
+    const span = Math.max(high - low, 2 / 10 ** dec);
+    const mid = (high + low) / 2;
+    const y = value => 66 + (mid - value) * 112 / span;
+    const commands = [];
+    const left = Math.max(36, quote(high, dec).length * 6 + 6);
+    for (const value of [mid + span / 2, mid, mid - span / 2]) {
+      commands.push({ op: "text", text: quote(value, dec), x: 0, y: y(value) - 6, size: 10, color: "textMuted" },
+        { op: "line", x: left, x2: width, y: y(value), y2: y(value), color: "border" });
+    }
+    const step = (width - left) / bars.length;
+    const body = Math.max(1, Math.min(16, Math.floor(step * 0.75)));
+    bars.forEach((b, i) => {
+      const x = left + (i + 0.5) * step;
+      const color = b.c >= b.o ? UP : DOWN;
+      commands.push({ op: "line", x, x2: x, y: y(b.h), y2: y(b.l), color },
+        { op: "rect", rect: { x: x - body / 2, y: y(Math.max(b.o, b.c)), width: body,
+          height: Math.max(1, Math.abs(y(b.o) - y(b.c))) }, color });
+    });
+    return { type: "Row", key: "daily-candles", props: { height: 132, fillWidth: true, paddingLeft: left }, children: [
+      { type: "Canvas", props: { commands, absolute: true, left: 0, top: 0, width, height: 132, ignoreInput: true } },
+      ...bars.map(b => ({ type: "Box", props: { grow: 1, basis: 0, height: 132,
+        tooltip: `${b.t}  开 ${quote(b.o, dec)}  高 ${quote(b.h, dec)}  低 ${quote(b.l, dec)}  收 ${quote(b.c, dec)}`,
+        hover: { background: "surfaceHover" } } })),
     ] };
   }
 
@@ -364,24 +398,29 @@
         };
       }
 
-      if (items.length === 1) return { ...this.detail(items[0], alertPct, reload), widget };
+      if (items.length === 1) return { ...this.detail(items[0], alertPct, reload, env.viewport), widget };
       const list = this.list(alertPct, reload);
-      return { ...list, panel: selected ? this.detail(selected, alertPct, reload).panel : list.panel, widget };
+      return { ...list, panel: selected ? this.detail(selected, alertPct, reload, env.viewport).panel : list.panel, widget };
     },
 
-    detail(it, alertPct, reload) {
+    detail(it, alertPct, reload, viewport) {
       const tokenLabel = it.token.split(".").pop() || "—";
       const { snap, trend = [], daily = [], error, chartErrors = {} } = it.detail ?? {};
+      const quoteDate = new Date(snap?.f86 * 1000);
+      const marketTime = Number.isFinite(snap?.f86) && snap.f86 > 0 && Number.isFinite(quoteDate.getTime())
+        ? `${dateLabel(quoteDate)} ${clockLabel(quoteDate)}` : "";
       const navigation = {
         type: "Row", props: { gap: 8, alignItems: "center" }, children: [
           ...(items.length > 1 ? [action("‹ 返回自选", "back", () => { selected = null; })] : []),
-          { type: "Spacer" }, action("刷新", "refresh", reload),
+          { type: "Spacer" },
+          ...(marketTime ? [caption("行情时间（本机时区） " + marketTime, "market-time")] : []),
+          action("刷新", "refresh", reload),
         ],
       };
       if (!snap) {
         return {
           tray: { title: tokenLabel + (error ? " 取数失败" : " …"), error },
-          panel: { type: "Column", props: { preferredWidth: 365, padding: 14, gap: 8 }, children: [
+          panel: { type: "Column", props: { preferredWidth: panelWidth, padding: 14, gap: 8 }, children: [
             navigation,
             caption(it.row ? `${it.row.f14 || tokenLabel}  ${num(it.row.f2, 2)}  ${percent(it.row.f3)}` : tokenLabel),
             caption(error ? "详情报价未更新 · " + error : "正在获取详情…", "detail-status", error ? "warning" : "textMuted"),
@@ -400,9 +439,6 @@
       const chg = px(snap.f169);
       const color = tone(rate);
       const name = snap.f58 || tokenLabel;
-      const quoteDate = new Date(snap.f86 * 1000);
-      const marketTime = Number.isFinite(snap.f86) && snap.f86 > 0 && Number.isFinite(quoteDate.getTime())
-        ? `${dateLabel(quoteDate)} ${clockLabel(quoteDate)}` : "";
       // 指数代码没辨识度（IDX.SH 尾段是 SH），菜单栏直接用名称
       const label = it.isIndex ? name : tokenLabel;
       const hit = !error && overThreshold(rate, alertPct);
@@ -430,56 +466,33 @@
 
       children.push({
         type: "Row",
-        props: { gap: 10, alignItems: "end" },
+        props: { gap: 10, alignItems: "center" },
         children: [
           {
             type: "Column",
-            props: { gap: 2 },
+            props: { gap: 4, grow: 1, minWidth: 0, shrink: 1 },
             children: [
-              { type: "Text", key: "detail-name", props: { text: name, fontSize: 15, bold: true } },
-              { type: "Text", props: { text: marketTag(snap.f57, snap.f107, it.isIndex) + " " + (it.resolved || it.token), fontSize: 10, textColor: "textMuted" } },
+              { type: "Text", key: "detail-name", props: { text: name, fontSize: 17, bold: true, singleLine: true, tooltip: name } },
+              { type: "Text", props: { text: marketTag(snap.f57, snap.f107, it.isIndex) + " " + (it.resolved || it.token), fontSize: 11, textColor: "textMuted" } },
             ],
           },
-          { type: "Spacer" },
           {
             type: "Column",
             props: { gap: 2, alignItems: "end" },
             children: [
-              { type: "Text", props: { text: quote(price, dec), fontSize: 26, bold: true, textColor: color, tw: "tabular-nums" } },
-              { type: "Text", props: { text: (chg > 0 ? "+" : "") + quote(chg, dec) + "  " + percent(rate), fontSize: 12, textColor: color, tw: "tabular-nums" } },
+              { type: "Text", props: { text: quote(price, dec), fontSize: 26, bold: true, ...numeric } },
+              { type: "Text", props: { text: (chg > 0 ? "+" : "") + quote(chg, dec) + "  " + percent(rate), fontSize: 13, fontWeight: 600, textColor: changeColor(rate), ...numeric } },
             ],
           },
         ],
       });
 
-      if (pts.length > 1) {
-        const start = pts[0].x;
-        const end = pts[pts.length - 1].x;
-        const times = Array.from({ length: 5 }, (_, i) => clockLabel(new Date(start + (end - start) * i / 4)));
-        children.push(chartSection("intraday-chart", "分时", [...new Set(times)], {
-            type: "area",
-            height: 103,
-            xKind: "time",
-            curve: "monotone",
-            strokeWidth: 1.6,
-            dots: false,
-            grid: true,
-            gridStyle: "dashed",
-            yTicks: 3,
-            riseColor: UP,
-            fallColor: DOWN,
-            referenceLines: prevClose ? [{ value: prevClose, label: "昨收", color: "textMuted" }] : undefined,
-            theme: { colors: [color], riseColor: UP, fallColor: DOWN },
-            series: [{ name: label, color: color, fill: { from: 0.3, to: 0.02 }, points: pts }],
-        }));
-      }
-
       const cell = (k, v) => ({
         type: "Column",
-        props: { gap: 2 },
+        props: { gap: 3, grow: 1, basis: 0, alignItems: "end" },
         children: [
           { type: "Text", props: { text: k, fontSize: 10, textColor: "textMuted" } },
-          { type: "Text", props: { text: v, fontSize: 12, tw: "tabular-nums" } },
+          { type: "Text", props: { text: v, fontSize: 12, fontWeight: 550, ...numeric } },
         ],
       });
 
@@ -487,17 +500,13 @@
       const lo = px(snap.f45);
       const amp = typeof snap.f171 === "number" ? snap.f171 / 100 : hi && lo && prevClose ? ((hi - lo) / prevClose) * 100 : null;
 
-      children.push({
-        type: "Row",
-        props: { gap: 14, padding: 6 },
-        children: [
-          cell("开", quote(px(snap.f46), dec)),
-          cell("高", quote(hi, dec)),
-          cell("低", quote(lo, dec)),
-          cell("昨收", quote(prevClose, dec)),
-          cell("振幅", Number.isFinite(amp) ? num(amp, 2) + "%" : "—"),
-        ],
-      });
+      const fields = [
+        cell("今开", quote(px(snap.f46), dec)),
+        cell("最高", quote(hi, dec)),
+        cell("最低", quote(lo, dec)),
+        cell("昨收", quote(prevClose, dec)),
+        cell("振幅", Number.isFinite(amp) ? num(amp, 2) + "%" : "—"),
+      ];
 
       // 第二行：成交与估值，有才显示
       const vol = typeof snap.f47 === "number" ? snap.f47 : null;
@@ -508,7 +517,34 @@
       if (typeof snap.f168 === "number" && snap.f168 > 0) extra.push(cell("换手", num(snap.f168 / 100, 2) + "%"));
       if (typeof snap.f162 === "number" && snap.f162 > 0) extra.push(cell("市盈率", num(snap.f162, 1)));
       if (typeof snap.f167 === "number" && snap.f167 > 0) extra.push(cell("市净率", num(snap.f167, 2)));
-      if (extra.length) children.push({ type: "Row", props: { gap: 14, padding: [0, 6, 4, 6] }, children: extra });
+      children.push({ type: "Column", props: { gap: 9, padding: [9, 10], background: "surface", radius: 7 }, children: [
+        { type: "Row", children: fields },
+        ...(extra.length ? [{ type: "Row", children: [...extra, ...Array(5 - extra.length).fill({ type: "Spacer" })] }] : []),
+      ] });
+
+      if (pts.length > 1) {
+        const start = pts[0].x;
+        const end = pts[pts.length - 1].x;
+        const times = Array.from({ length: 4 }, (_, i) => clockLabel(new Date(start + (end - start) * i / 3)));
+        children.push(chartSection("intraday-chart", "分时", [...new Set(times)], {
+          type: "Chart", props: {
+            type: "area", axes: { x: false, y: true }, fillWidth: true, hover: true,
+            height: 122,
+            xKind: "time",
+            curve: "monotone",
+            strokeWidth: 1.8,
+            dots: false,
+            grid: true,
+            gridStyle: "dashed",
+            yTicks: 4,
+            riseColor: UP,
+            fallColor: DOWN,
+            ...(prevClose ? { referenceLines: [{ value: prevClose, label: "昨收", color: "textMuted" }] } : {}),
+            theme: { colors: [color], riseColor: UP, fallColor: DOWN },
+            series: [{ name: label, color: color, fill: { from: 0.3, to: 0.02 }, points: pts }],
+          },
+        }));
+      }
 
       // 日 K
       const bars = [];
@@ -522,26 +558,15 @@
       if (bars.length > 1) {
         const count = Math.min(5, bars.length);
         const dates = Array.from({ length: count }, (_, i) => bars[Math.round(i * (bars.length - 1) / (count - 1))].t.slice(5, 10));
-        children.push(chartSection("daily-chart", "日 K", dates, {
-            type: "candlestick",
-            height: 115,
-            xKind: "category",
-            yTicks: 3,
-            grid: true,
-            gridStyle: "dashed",
-            riseColor: UP,
-            fallColor: DOWN,
-            theme: { riseColor: UP, fallColor: DOWN },
-            candles: bars.map((b, i) => ({ x: i, open: b.o, high: b.h, low: b.l, close: b.c, label: b.t })),
-        }));
+        children.push(chartSection("daily-chart", "日 K", dates,
+          dailyPlot(bars, (viewport?.width || panelWidth) - 2 * detailPadding - 2, dec)));
       }
 
       if (Object.keys(chartErrors).length) children.push(caption(Object.values(chartErrors).join(" · "), "chart-status", "warning"));
       if (configErrors.length) children.push(caption(configErrors.join("；"), "configuration", "warning"));
-      if (marketTime) children.push(caption("行情时间（本机时区） " + marketTime, "market-time"));
 
       return { tray, panel: {
-        type: "Column", props: { preferredWidth: 365, preferredHeight: 525, padding: 14, gap: 8, fill: true },
+        type: "Column", props: { preferredWidth: panelWidth, preferredHeight: 565, padding: detailPadding, gap: 8, fill: true },
         children: [navigation, { type: "Scroll", key: `detail-${it.token}`, props: { grow: 1, minHeight: 0, fillWidth: true },
           children: [{ type: "Column", props: { gap: 10, fillWidth: true }, children }] }],
       } };
@@ -588,13 +613,31 @@
 
       children.push({
         type: "Row",
-        props: { gap: 8, alignItems: "center", padding: [8, 10], background: "accentSubtle", radius: 10 },
+        props: { gap: 12, alignItems: "center" },
         children: [
-          { type: "Text", props: { text: "自选行情 · " + rows.length, fontSize: 14, bold: true } },
+          { type: "Text", props: { text: "自选行情 · " + rows.length, fontSize: 16, bold: true } },
           { type: "Spacer" },
-          { type: "Text", props: { text: "涨 " + up, fontSize: 11, textColor: UP, tw: "tabular-nums" } },
-          { type: "Text", props: { text: "跌 " + down, fontSize: 11, textColor: DOWN, tw: "tabular-nums" } },
+          { type: "Text", props: { text: "涨 " + up, fontSize: 12, fontWeight: 600, textColor: "danger", ...numeric } },
+          { type: "Text", props: { text: "跌 " + down, fontSize: 12, fontWeight: 600, textColor: "success", ...numeric } },
           ...(flat ? [caption("平 " + flat)] : []), action("刷新", "refresh", reload),
+        ],
+      });
+
+      // 初次打开时按行数决定浮窗高度，长列表在上限内滚动。
+      const rowHeight = 44;
+      const listHeight = Math.min(rows.length, 8) * rowHeight;
+      const rowStyle = { gap: 8, alignItems: "center", fillWidth: true, padding: [0, 8] };
+      const figure = (text, width, textColor = "textMuted", fontSize = 11) => ({
+        type: "Column", props: { width, alignItems: "end" },
+        children: [{ type: "Text", props: { text, textColor, fontSize, fontWeight: 600, ...numeric } }],
+      });
+      const columns = { price: 88, change: 72, rate: 74, marker: 10 };
+      children.push({
+        type: "Row", props: { ...rowStyle, background: "surface", radius: 5, height: 25 },
+        children: [
+          { type: "Text", props: { text: "标的", fontSize: 11, fontWeight: 600, textColor: "textMuted", grow: 1 } },
+          figure("最新价", columns.price), figure("涨跌额", columns.change), figure("涨跌幅 ↓", columns.rate),
+          { type: "Box", props: { width: columns.marker } },
         ],
       });
 
@@ -610,37 +653,31 @@
         const hit = !err && !it.miss && overThreshold(rate, alertPct);
         const status = has && (err || it.miss) ? " · 上次报价" : it.miss ? " · 暂无报价" : "";
 
+        const color = changeColor(rate);
         listRows.push({
           type: "ButtonBase", key: "quote-" + it.token,
-          props: { fillWidth: true, height: 44, padding: [7, 9], radius: 8, cursor: "pointer", background: "surface",
+          props: { fillWidth: true, height: rowHeight, radius: 6, cursor: "pointer", tooltip: name + status,
             hover: { background: "surfaceHover" }, pressed: { background: "surfacePressed" },
             onClick: async () => { selected = it; await loadDetail(it); } },
-          children: [{ type: "Row", props: { gap: 8, alignItems: "center", fillWidth: true, ignoreInput: true },
-          children: [
+          children: [{ type: "Row", props: { ...rowStyle, ignoreInput: true }, children: [
             {
-              type: "Column",
-              props: { gap: 1 },
+              type: "Column", props: { gap: 2, grow: 1, shrink: 1, minWidth: 0 },
               children: [
-                { type: "Text", props: { text: name, fontSize: 12, bold: true } },
-                { type: "Text", key: "symbol-" + it.token, props: { text: (mkt ? mkt + " " : "") + code + status, fontSize: 10, textColor: "textMuted" } },
+                { type: "Text", props: { text: name, fontSize: 13, fontWeight: 650, singleLine: true } },
+                { type: "Text", key: "symbol-" + it.token, props: { text: (mkt ? mkt + " " : "") + code + status,
+                  fontSize: 10, textColor: "textMuted", ...numeric } },
               ],
             },
-            { type: "Spacer" },
-            {
-              type: "Column",
-              props: { gap: 1, alignItems: "end" },
-              children: [
-                { type: "Text", props: { text: has ? num(r.f2, 2) : "—", fontSize: 13, bold: true, textColor: rate === null ? FLAT : tone(rate), tw: "tabular-nums" } },
-                { type: "Text", props: { text: percent(rate) + (hit ? " ‼" : ""), fontSize: 11, textColor: rate === null ? FLAT : tone(rate), tw: "tabular-nums" } },
-              ],
-            },
-            { type: "Text", props: { text: "›", fontSize: 16, textColor: "textMuted" } },
+            figure(has ? num(r.f2, 2) : "—", columns.price, "text", 14),
+            figure(has && Number.isFinite(r.f4) ? signed(r.f4, 2) : "—", columns.change, changeColor(r?.f4), 13),
+            figure(percent(rate), columns.rate, color, 13),
+            { type: "Text", props: { text: hit ? "‼" : "›", width: columns.marker, fontSize: 14, textColor: hit ? color : "textMuted" } },
           ] }],
         });
       }
 
-      children.push({ type: "Scroll", key: "watchlist", props: { maxHeight: 350, fillWidth: true },
-        children: [{ type: "Column", props: { gap: 5, fillWidth: true }, children: listRows }] });
+      children.push({ type: "Scroll", key: "watchlist", props: { height: listHeight, fillWidth: true },
+        children: [{ type: "Column", props: { fillWidth: true }, children: listRows }] });
       const misses = rows.filter(it => it.miss).length;
       if (err) children.push(caption("批量报价刷新失败 · " + err, "quote-status", "warning"));
       else if (misses) children.push(caption(`${misses} 个标的本次未更新`, "quote-status", "warning"));
@@ -650,17 +687,15 @@
         type: "Text",
         props: {
           text: (lastQuote !== null ? "报价收到于 " + new Date(lastQuote).toTimeString().slice(0, 8) : "等待报价") + " · 点标的看详情",
-          fontSize: 10,
+          fontSize: 11,
           textColor: "textMuted",
           wrap: true,
         },
       });
 
-      // 初次打开时按行数决定浮窗高度，长列表在上限内滚动。
-      const listHeight = Math.min(350, 49 * rows.length - 5);
       const noticeHeight = (err || misses ? 25 : 0) + (configErrors.length ? 33 : 0);
-      return { tray, panel: { type: "Column", props: { preferredWidth: 365,
-        preferredHeight: 94 + listHeight + noticeHeight, padding: 12, gap: 7 }, children } };
+      return { tray, panel: { type: "Column", props: { preferredWidth: panelWidth,
+        preferredHeight: 112 + listHeight + noticeHeight, padding: 12, gap: 7 }, children } };
     },
   };
   ]]></script>

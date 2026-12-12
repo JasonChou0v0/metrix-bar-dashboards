@@ -41,7 +41,7 @@
       "id": "stock-board",
       "name": "行情看板 (多市场)",
       "protocol_version": "0",
-      "version": "1.2.0",
+      "version": "1.3.1",
       "category": "other",
       "placements": [
         "menubar"
@@ -52,7 +52,7 @@
       "icon": "chart.bar.xaxis",
       "docs": "查看美股、港股和 A 股的自选报价、分时走势和日 K。行情来自东方财富。\n\n一个标的时直接显示详情。多个标的按涨跌幅排序，点击任意标的查看分时和日 K，菜单栏跟随配置里的第一个标的。\n自选报价批量刷新，分时和日 K 按需加载。刷新时间指本机最后收到报价的时间，详情中的行情时间以数据源为准。\n\n标的写法：\n  105.AAPL      直接给市场号（105/106/107=美股，116=港股，1=沪，0=深/北）\n  US.AAPL       自动探测 NASDAQ / NYSE / AMEX\n  HK.00005      港股\n  SH.601398     沪市（SZ / BJ 同理）\n  IDX.HSI       指数，可用：SH SZ CYB HS300 KC50 HSI HSTECH DJIA NDX SPX\n  601398        裸代码按位数与前缀自动判断市场",
       "file": "dashboards/stock-board.bar",
-      "sha256": "fa2e6a7efb1d10e644cc8953c2665556b3dae1df39165edc2c1857909538991d",
+      "sha256": "7a48f9186b1f301228174ee9f03dd012d9387b6462ec1ea9fe01b22fcf493d74",
       "widget": true
     }
   ]
