@@ -54,6 +54,6 @@ sh support/local-ports/collect-local-ports.sh --watch
 
 ## 配置行情看板
 
-在看板输入参数中编辑「标的列表」，用逗号分隔。示例为 `US.AAPL,HK.00005,SH.601398`。点击列表中的标的即可查看图表。
+在看板输入参数中编辑「标的列表」，用逗号分隔。示例为 `US.AAPL,HK.00005,SH.601398`。点击列表中的标的即可查看图表。开启「异动通知」后，涨跌幅首次达到设定阈值时发送桌面通知。首轮报价只记录状态，回到阈值内后可再次触发。
 
 `index.json` 位于仓库根目录，`.bar` 文件放在 `dashboards/`，截图放在 `screenshots/`。按看板 ID 将辅助脚本和配置模板放入 `support/<看板 ID>/`。修改 `.bar` 后需更新其版本及索引中的 SHA-256 摘要。[Metrix.Bar 看板源文档](https://metrix.bar/zh/docs/registries)
